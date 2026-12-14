@@ -13,6 +13,8 @@ description: >-
 
 # Codex Commander
 
+**English** | [简体中文](./SKILL.zh-CN.md)
+
 Use a high-level **Commander Agent** (understanding, planning, diagnostics, acceptance) to direct a local **Codex CLI** worker (coding, testing, batch automation, deployment), paired with **Cockpit Tools** for safe multi-account ChatGPT Plus rotation.
 
 ---

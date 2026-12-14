@@ -1,5 +1,7 @@
 # codex-commander
 
+**English** | [简体中文](./README.zh-CN.md)
+
 An Agent Skill for **Antigravity** (and compatible skill-aware coding agents) that turns your primary agent into a **Commander / Architect** directing local **Codex CLI** (`gpt-6.3-astra`) as the execution engineer, with automated **Cockpit Tools** ChatGPT Plus account rotation and failure recovery.
 
 ---
@@ -29,8 +31,10 @@ This separation keeps your main conversation concise and token-efficient while g
 
 ```text
 codex-commander/
-├── SKILL.md                   # Core Agent Skill instructions (progressive disclosure)
-├── README.md                  # Repository documentation
+├── SKILL.md                   # Core Agent Skill instructions (English)
+├── SKILL.zh-CN.md             # Core Agent Skill instructions (简体中文)
+├── README.md                  # Repository documentation (English)
+├── README.zh-CN.md            # Repository documentation (简体中文)
 ├── LICENSE                    # MIT License
 └── scripts/
     └── rotate-codex.ps1       # Portable Cockpit Tools account list / quota / rotate helper
