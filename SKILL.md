@@ -3,10 +3,11 @@ name: codex-commander
 description: >-
   Orchestrate local Codex CLI as the execution engineer while a commander agent
   (Antigravity, Claude Code, etc.) handles requirement analysis, planning,
-  review, and ChatGPT Plus account rotation via Cockpit Tools. Covers role
-  boundaries, Windows PowerShell UTF-8 invocation, dynamic tag-based account
-  filtering, proactive quota rotation, and recovery from usage limits, 401
-  token_revoked, capacity stalls, or WebSocket Reconnecting loops. Use whenever
+  runtime health monitoring, review, and ChatGPT Plus account rotation via
+  Cockpit Tools. Covers role boundaries, Windows PowerShell UTF-8 invocation,
+  live log health inspection, distinguishing stalls from active test runs,
+  dynamic tag-based account filtering, proactive quota rotation, near-completion
+  recovery, resume-vs-fresh session strategy, and orphan cleanup. Use whenever
   directing local Codex CLI to implement, test, automate, or deploy tasks, or
   managing multi-account Codex rotation with Cockpit Tools.
 ---
@@ -15,7 +16,7 @@ description: >-
 
 **English** | [简体中文](./SKILL.zh-CN.md)
 
-Use a high-level **Commander Agent** (understanding, planning, diagnostics, acceptance) to direct a local **Codex CLI** worker (coding, testing, batch automation, deployment), paired with **Cockpit Tools** for safe multi-account ChatGPT Plus rotation.
+Use a high-level **Commander Agent** (understanding, planning, diagnostics, monitoring, acceptance) to direct a local **Codex CLI** worker (coding, testing, batch automation, deployment), paired with **Cockpit Tools** for safe multi-account ChatGPT Plus rotation.
 
 ---
 
@@ -25,21 +26,22 @@ Use a high-level **Commander Agent** (understanding, planning, diagnostics, acce
 - **Clarify & specify**: Translate ambiguous requests or screenshots into decision-complete engineering specs with explicit acceptance criteria and safety guardrails.
 - **Read-only recon**: Inspect key files, logs, or production snapshots to locate root causes before writing prompts.
 - **Batch & sequence**: Split large initiatives into cohesive batches (e.g., Batch A → B → C → D) so every batch ends with a green test suite.
-- **Supervise & rotate**: Monitor background Codex tasks; handle rate limits, `401 token_revoked`, stalls, and restarts by rotating accounts and resuming from checkpoints.
-- **Verify & report**: Audit test counts, syntax checks, data file SHA-256 integrity, and service health; report concise verified outcomes.
+- **Monitor & rotate**: Supervise background Codex tasks via log health inspection; handle rate limits, `401 token_revoked`, stalls, and restarts by rotating accounts and resuming from exact checkpoints.
+- **Report progress**: After each timeout check or batch completion, give the user a 1–2 sentence status update (files edited, tests passed so far, any rotation) so long runs never feel like a black box.
+- **Verify & deliver**: Audit test counts, syntax checks, data file SHA-256 integrity, and live service health before declaring completion.
 - **Boundary**: Do **not** directly edit project source code when operating in commander mode unless the user explicitly authorizes taking over.
 
 ### Local Codex CLI (Execution Engineer)
 - **Implement & refactor**: Edit backend/frontend code, modularize large files, run linters/syntax checks (`node --check`, `python -m py_compile`).
-- **Isolated testing**: Write new unit/integration/Playwright tests and run full regression suites in isolated temporary copies so production/local real data files are never mutated.
-- **Batch automation**: Execute repeatable local browser/API workflows with per-item checkpointing and CSV audit exports.
+- **Targeted-first, isolated testing**: Run fast targeted tests first (5–15s) while iterating, then run the full regression suite once in an isolated temporary copy so real data files are never mutated.
+- **Batch automation**: Execute repeatable local browser/API workflows with per-item atomic checkpointing and CSV audit exports.
 - **Atomic deployment**: Back up remote files, upload atomically, verify SHA-256 parity and compilation, restart services, and run end-to-end health checks.
 
 ---
 
 ## 2. Codex CLI Invocation Standard (Windows PowerShell)
 
-1. **Pin the target model**: Always pass `-m <model>` explicitly (default: `gpt-6.3-astra`, or the model requested by the user). **Never silently downgrade or swap models** when facing congestion—report the block and ask the user instead. Ensure `@openai/codex` CLI is up to date if the model is rejected as unsupported.
+1. **Pin the target model**: Always pass `-m <model>` explicitly (default: `gpt-6.3-astra`, or the model requested by the user). **Never silently downgrade or swap models** when facing congestion—report the block and ask the user instead. Ensure `@openai/codex` CLI is up to date (`>= 0.177.3` for `gpt-6.3-astra`).
 2. **UTF-8 piping (PowerShell 5.1)**: Always set UTF-8 encoding before piping non-ASCII prompts:
    ```powershell
    $utf8 = [System.Text.UTF8Encoding]::new($false)
@@ -56,7 +58,7 @@ Use a high-level **Commander Agent** (understanding, planning, diagnostics, acce
    ```powershell
    $utf8 = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = $utf8; [Console]::OutputEncoding = $utf8
    $prompt = @'
-   <Focused spec: goals, non-negotiable guardrails, test plan, acceptance criteria>
+   <Focused spec: goals, non-negotiable guardrails, targeted-first test plan, acceptance criteria>
    '@
    $prompt | codex exec -C "<WORKDIR>" --skip-git-repo-check -m gpt-6.3-astra -c 'model_reasoning_effort="medium"' -c 'approval_policy="never"' -s danger-full-access -
    ```
@@ -64,11 +66,27 @@ Use a high-level **Commander Agent** (understanding, planning, diagnostics, acce
    ```powershell
    $prompt | codex exec -C "<WORKDIR>" --skip-git-repo-check -m gpt-6.3-astra -c 'model_reasoning_effort="medium"' -c 'approval_policy="never"' -s danger-full-access resume <SESSION_ID> -
    ```
-6. **Async execution**: Launch long Codex runs asynchronously with a generous notification timeout (360–600s) and wait for completion notifications instead of busy-polling.
+6. **Async execution**: Launch long Codex runs asynchronously (`WaitMsBeforeAsync: 500`, `NotificationTimeoutSeconds: 360–600`) and wait for completion/timeout notifications instead of busy-polling.
 
 ---
 
-## 3. Account Selection & Rotation (Cockpit Tools)
+## 3. Runtime Monitoring & Health Diagnostics
+
+Do **not** blindly kill slow tasks or blindly wait on dead streams. When a notification arrives or a run exceeds expected duration, inspect both the task status and log using [scripts/inspect-codex-log.ps1](./scripts/inspect-codex-log.ps1):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/inspect-codex-log.ps1" -LogPath "<task_log_path>"
+# Add -Json for structured parsing, or -StallSeconds 180 to tune stall threshold
+```
+
+### Stall vs. Active Test-Run Decision Rules
+- **Active Regression (`RUNNING_TESTS`)**: If the log tail is inside `unittest`/`pytest`/Playwright and local `python`/`msedge` worker processes are active (or temp test logs are growing), **DO NOT KILL**—even if Codex itself hasn't printed a message for 3–5 minutes. Give the user a 1-sentence progress update and wait.
+- **Confirmed Stall (`STALLED_RECONNECT` / `CAPACITY`)**: If the log tail ends in `ERROR: Reconnecting...` and `idleSeconds >= 150` with no active test runner, **kill immediately and rotate** to another clean Plus account.
+- **Near-Completion Limit Hit (`LIMIT_HIT` + `testsOk = True`)**: If Codex hit its 5h usage limit *after* all edits and full regression already passed (e.g., right before final cutover or summary), **never rerun the whole batch**—audit the exact remaining step (such as atomic deploy or cleanup) and complete only that tail step.
+
+---
+
+## 4. Account Selection & Rotation (Cockpit Tools)
 
 ### Discovery & Safety Rules
 - **Dynamic discovery only**: Always query `cockpit-cli-bundled.exe account list codex --json` live (strip UTF-8 BOM `\ufeff` before parsing JSON). Never hardcode account IDs.
@@ -80,8 +98,8 @@ Use a high-level **Commander Agent** (understanding, planning, diagnostics, acce
 - **Eligible accounts**: Regular ChatGPT Plus accounts without forbidden tags and with refreshed 5h quota `hourly.remainingPercent >= 50` (prefer `>= 70` before starting a large batch).
 - **Proactive rotation**: Before starting a new batch, check the current account's 5h quota; if `< 35%` (or `< 45%` for heavy tasks), rotate upfront.
 
-### Bundled Helper Script
-Use [scripts/rotate-codex.ps1](./scripts/rotate-codex.ps1) (supports `COCKPIT_CLI_PATH`, `COCKPIT_GUI_PATH`, and `CODEX_FORBIDDEN_TAGS` environment variables, with automatic discovery of common Cockpit Tools install paths):
+### Bundled Rotation Helper
+Use [scripts/rotate-codex.ps1](./scripts/rotate-codex.ps1) (supports `COCKPIT_CLI_PATH`, `COCKPIT_GUI_PATH`, and `CODEX_FORBIDDEN_TAGS` environment variables, with automatic discovery of common install paths):
 
 ```powershell
 # List all accounts with live allow/deny filtering
@@ -96,24 +114,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/rotate-codex.ps1"
 
 ---
 
-## 4. Runtime Failure & Recovery Playbook
+## 5. Runtime Failure Recovery & Resume Strategy
 
-When a Codex run fails or triggers a timeout notification, inspect its status/tail log first, then act strictly by failure class:
-
-| Symptom / Log Signature | Root Cause | Recovery Action |
+| Verdict / Log Signature | Root Cause | Standard Recovery Action |
 |---|---|---|
-| `You've hit your usage limit` / 5h remaining `0%` | Current Plus account exhausted its 5h window | Run `rotate-codex.ps1 -Action rotate -MinHourly 70 -Exclude "<current_id>"` → resume with `codex exec ... resume <SESSION_ID> -` (or start a fresh short session referencing the saved checkpoint file if only wrap-up steps remain). |
-| `401 Unauthorized` / `token_revoked` | OAuth session revoked on this account | Immediately kill the hung task → add account ID to `-Exclude` for the rest of the session → rotate to a healthy account → inspect partial local/remote state before rerunning so nothing is duplicated. |
-| Stuck on `ERROR: Reconnecting... 1/5` with `Last progress > 2–3 min` | Account shard congestion or dropped WebSocket stream | **Kill and rotate immediately.** Different Plus accounts often sit on different backend shards and recover full speed right after switching. Prefer `model_reasoning_effort="medium"` and compact prompts. |
-| `Selected model is at capacity` | Upstream model capacity spike | Try rotating to 1–2 other healthy accounts. If multiple clean accounts stall (>5 min even on a tiny probe), **never silently switch models or take over coding unasked**—report transparently and let the user decide (keep queuing / pause / authorize commander takeover). |
-| Background task terminated by host restart | Agent host process restarted | Read-only audit local modified files, checkpoint JSON, and remote state first; then resume cleanly from the exact last completed step. |
+| `LIMIT_HIT` (`You've hit your usage limit`) | Current Plus account exhausted its 5h window | First check if work/tests already finished (near-completion rule). Otherwise `rotate -MinHourly 70 -Exclude "<current_id>"` → resume or open a fresh short session per the decision tree below. |
+| `REVOKED` (`401 Unauthorized` / `token_revoked`) | OAuth session revoked on this account | Kill hung task → add account ID to `-Exclude` for the rest of the session → rotate to a healthy account → inspect partial local/remote state before rerunning so nothing is duplicated. |
+| `STALLED_RECONNECT` (`Reconnecting...` >= 150s) | Account shard congestion or dropped WebSocket | **Kill and rotate immediately.** Different Plus accounts often sit on different backend shards and recover full speed right after switching. |
+| `CAPACITY` (`Selected model is at capacity`) | Upstream model capacity spike | Rotate through 1–2 other healthy accounts. If multiple clean accounts stall (>5 min even on a tiny probe), **never silently switch models or take over coding unasked**—report transparently and let the user decide (keep queuing / pause / authorize commander takeover). |
+| Host restart terminated background task | Agent host process restarted | Read-only audit local modified files, checkpoint JSON, and remote state first; then resume cleanly from the exact last completed step. |
+
+### `resume` vs. Fresh Short Session Decision Tree
+- **Use `codex exec ... resume <SESSION_ID> -`** when a task stopped mid-implementation and relies on in-flight design context (< ~80k tokens).
+- **Start a fresh short session** (passing the saved checkpoint JSON or modified-file list) when the previous session grew huge (> 100k tokens), hit repeated WebSocket reconnects, or only needs a small wrap-up step (sync, deploy, CSV export). Fresh short sessions are much faster and far less prone to idle drops.
 
 ---
 
-## 5. Quality & Safety Guardrails
+## 6. Quality, Idempotency & Cleanup Guardrails
 
 1. **Pre-change snapshot**: Back up core source files to a scratch snapshot before major multi-batch refactors.
-2. **Real-data immutability**: Record SHA-256 hashes of sensitive local/production data files before and after every Codex run; run all tests inside isolated temporary copies and clean them up afterward.
-3. **Turn efficiency**: Instruct Codex to batch file reads, edits, and verification checks into compact commands to save Plus quota and reduce network-stall exposure.
-4. **Hands-off boundaries**: Never touch the user's proxy/VPN software, never bypass CAPTCHAs or login challenges, and never print secrets/passwords in logs.
-5. **Verification before completion**: Only declare a batch done after confirming passing regression counts, syntax checks, data SHA-256 parity, and live service/health checks (when deployed).
+2. **Real-data immutability**: Record SHA-256 hashes of sensitive local/production data files before and after every Codex run; run all tests inside isolated temporary copies and remove those temp dirs afterward.
+3. **Targeted-first testing & batched commands**: Instruct Codex to batch file reads/edits and run targeted tests first before executing a single full regression pass—cuts Plus quota usage in half.
+4. **Idempotency & atomic checkpoints for external writes**: For any batch automation (creating listings, updating stores, deploying):
+   - Fetch current live state first to skip already-completed items;
+   - Write per-item progress atomically (`.tmp` + `os.replace`) after every item;
+   - Separate **idempotent ops** (reads, price/status updates, sorting → safe to retry once on transient disconnects) from **non-idempotent ops** (creating items, appending cards → never blindly retry; read back first).
+5. **Orphan process & temp cleanup**: After killing a stalled task, host restart, or completing a browser batch, check for orphaned dedicated Playwright/merchant browser processes (filtering strictly by dedicated profile CLI args—**never kill the user's personal browser windows**) and lingering `%TEMP%` test directories.
+6. **Hands-off boundaries**: Never touch the user's proxy/VPN software, never bypass CAPTCHAs or login challenges, and never print secrets/passwords in logs.
+7. **Verification before completion**: Only declare done after confirming passing regression counts, syntax checks, data SHA-256 parity, and live service/health checks (when deployed).

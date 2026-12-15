@@ -22,7 +22,8 @@
 - **清晰的角色边界**：统帅负责规划与验收，Codex 负责具体改代码、跑测试与上线，不越权、不混乱。
 - **Windows PowerShell 5.1 避坑内建**：UTF-8 管道防中文乱码、`--skip-git-repo-check`、`resume` 参数顺序铁律，以及避开 Windows `workspace-write` 错误 `1223` 的标准调用模板。
 - **动态标签过滤选号**：每次从 Cockpit Tools 实时拉取账号与标签（零硬编码账号列表），默认严格拦截 `收回`、`风控`、`直冲`、`半价直冲` 标签及 `API_KEY` 账号（支持通过环境变量自定义禁标）。
-- **实战故障恢复 SOP**：覆盖 5h `usage limit` 耗尽、`401 token_revoked`、WebSocket `Reconnecting...` 分片卡顿、`at capacity` 容量拥堵与宿主重启中断等完整处置流程。
+- **运行态健康体检（`scripts/inspect-codex-log.ps1`）**：自动判定 Codex 日志状态（`ACTIVE` / `RUNNING_TESTS` / `STALLED_RECONNECT` / `LIMIT_HIT` / `REVOKED` / `CAPACITY` / `COMPLETED`），秒杀真卡死分片、绝不误杀正在跑全量回归的进程。
+- **实战故障恢复 SOP**：覆盖 5h `usage limit` 耗尽（含临门一脚零浪费收尾）、`401 token_revoked`、WebSocket `Reconnecting...` 分片卡顿、`at capacity` 容量拥堵、`resume` vs 新开短会话决策树、孤儿进程清理与宿主重启中断。
 - **可移植切号脚本**：`scripts/rotate-codex.ps1` 自动探测 Cockpit Tools 路径、IPC 未启动时自动拉起桌面端，并采用 Unicode 编码兼容任意 PowerShell 代码页。
 
 ---
@@ -37,7 +38,8 @@ codex-commander/
 ├── README.zh-CN.md            # 仓库说明（简体中文）
 ├── LICENSE                    # MIT 开源协议
 └── scripts/
-    └── rotate-codex.ps1       # 通用 Cockpit Tools 查号 / 查额 / 切号脚本
+    ├── rotate-codex.ps1       # 通用 Cockpit Tools 查号 / 查额 / 切号脚本
+    └── inspect-codex-log.ps1  # Codex 运行态日志体检与故障判定脚本
 ```
 
 ---
@@ -86,6 +88,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/rotate-codex.ps1"
 
 # 自动切换到下一个 5h 剩余 >= 70% 的健康可用号（可排除当前卡顿或失效号）
 powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/rotate-codex.ps1" -Action rotate -MinHourly 70 -Exclude "<stalled_or_revoked_id>"
+
+# 一键体检运行中或异常退出的 Codex 任务日志，输出健康判定与建议动作
+powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/inspect-codex-log.ps1" -LogPath "<task_log_path>"
 ```
 
 ---

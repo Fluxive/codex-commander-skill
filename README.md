@@ -22,7 +22,8 @@ This separation keeps your main conversation concise and token-efficient while g
 - **Strict Role Separation**: Commander plans & verifies; Codex executes all code edits, tests, and deployments.
 - **Windows PowerShell 5.1 Safe**: UTF-8 pipe handling, `--skip-git-repo-check`, `resume` flag ordering, and sandbox flags that avoid Windows UAC error `1223`.
 - **Dynamic Tag-Based Account Filtering**: Queries Cockpit Tools live (zero hardcoded account lists) and blocks forbidden tags (`收回`, `风控`, `直冲`, `半价直冲` by default, customizable via env var) as well as `API_KEY` accounts.
-- **Battle-Tested Recovery Playbook**: Concrete SOP for 5h `usage limit` exhaustion, `401 token_revoked`, WebSocket `Reconnecting...` shard stalls, `at capacity` spikes, and host restarts.
+- **Runtime Health Monitoring (`scripts/inspect-codex-log.ps1`)**: Classifies live Codex task logs (`ACTIVE`, `RUNNING_TESTS`, `STALLED_RECONNECT`, `LIMIT_HIT`, `REVOKED`, `CAPACITY`, `COMPLETED`) so the commander kills dead streams immediately without interrupting active regression suites.
+- **Battle-Tested Recovery Playbook**: Concrete SOP for 5h `usage limit` exhaustion (including near-completion fast wrap-up), `401 token_revoked`, WebSocket `Reconnecting...` shard stalls, `at capacity` spikes, `resume`-vs-fresh-session decisions, orphan cleanup, and host restarts.
 - **Portable Helper Script**: `scripts/rotate-codex.ps1` auto-discovers Cockpit Tools, auto-starts the GUI if IPC is closed, and works under any PowerShell codepage.
 
 ---
@@ -37,7 +38,8 @@ codex-commander/
 ├── README.zh-CN.md            # Repository documentation (简体中文)
 ├── LICENSE                    # MIT License
 └── scripts/
-    └── rotate-codex.ps1       # Portable Cockpit Tools account list / quota / rotate helper
+    ├── rotate-codex.ps1       # Portable Cockpit Tools account list / quota / rotate helper
+    └── inspect-codex-log.ps1  # Live Codex task log health inspector & verdict classifier
 ```
 
 ---
@@ -87,6 +89,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/rotate-codex.ps1"
 
 # Rotate to the next eligible Plus account with >= 70% 5h remaining
 powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/rotate-codex.ps1" -Action rotate -MinHourly 70 -Exclude "<stalled_or_revoked_id>"
+
+# Inspect a running or failed Codex task log for stall / limit / 401 / active test verdict
+powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/inspect-codex-log.ps1" -LogPath "<task_log_path>"
 ```
 
 ---
