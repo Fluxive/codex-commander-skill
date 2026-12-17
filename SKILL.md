@@ -1,15 +1,6 @@
 ---
 name: codex-commander
-description: >-
-  Orchestrate local Codex CLI as the execution engineer while a commander agent
-  (Antigravity, Claude Code, etc.) handles requirement analysis, planning,
-  runtime health monitoring, review, and ChatGPT Plus account rotation via
-  Cockpit Tools. Covers role boundaries, Windows PowerShell UTF-8 invocation,
-  live log health inspection, distinguishing stalls from active test runs,
-  dynamic tag-based account filtering, proactive quota rotation, near-completion
-  recovery, resume-vs-fresh session strategy, and orphan cleanup. Use whenever
-  directing local Codex CLI to implement, test, automate, or deploy tasks, or
-  managing multi-account Codex rotation with Cockpit Tools.
+description: "Orchestrate local Codex CLI as the execution engineer while a commander agent (Antigravity, Claude Code, etc.) handles requirement analysis, planning, runtime health monitoring, review, and ChatGPT Plus account rotation via Cockpit Tools. Covers role boundaries, Windows PowerShell UTF-8 invocation, live log health inspection, distinguishing stalls from active test runs, dynamic tag-based account filtering, proactive quota rotation, near-completion recovery, resume-vs-fresh session strategy, and orphan cleanup. Use whenever directing local Codex CLI to implement, test, automate, or deploy tasks, or managing multi-account Codex rotation with Cockpit Tools."
 ---
 
 # Codex Commander
