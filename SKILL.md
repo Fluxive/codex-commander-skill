@@ -71,9 +71,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/inspect-codex-log
 ```
 
 ### Stall vs. Active Test-Run Decision Rules
-- **Active Regression (`RUNNING_TESTS`)**: If the log tail is inside `unittest`/`pytest`/Playwright and local `python`/`msedge` worker processes are active (or temp test logs are growing), **DO NOT KILL**—even if Codex itself hasn't printed a message for 3–5 minutes. Give the user a 1-sentence progress update and wait.
-- **Confirmed Stall (`STALLED_RECONNECT` / `CAPACITY`)**: If the log tail ends in `ERROR: Reconnecting...` and `idleSeconds >= 150` with no active test runner, **kill immediately and rotate** to another clean Plus account.
-- **Near-Completion Limit Hit (`LIMIT_HIT` + `testsOk = True`)**: If Codex hit its 5h usage limit *after* all edits and full regression already passed (e.g., right before final cutover or summary), **never rerun the whole batch**—audit the exact remaining step (such as atomic deploy or cleanup) and complete only that tail step.
+- **Active Regression (`RUNNING_TESTS` / `ACTIVE` → `WAIT_WITH_WATCHDOG`)**: If the log tail is inside `unittest`/`pytest`/Playwright and local `python`/`msedge` worker processes are active (or temp test logs are growing), **DO NOT KILL**—even if Codex itself hasn't printed a message for 3–5 minutes. Give the user a 1-sentence progress update and wait.
+- **Mandatory Post-Timeout Watchdog (Never Wait Unarmed!)**: A background command's `NotificationTimeoutSeconds` fires **only once**. Whenever an inspection returns `WAIT_WITH_WATCHDOG` (`ACTIVE`, `RUNNING_TESTS`, or early `RECONNECTING`), **always arm a one-shot follow-up timer** (using `watchdogSeconds` from `inspect-codex-log.ps1`, typically `180s`, with `TimerCondition: "<taskId>"` so it auto-cancels if the task finishes early). Without this watchdog, a Codex session that hits `ERROR: Reconnecting... 1/5` *after* finishing tests will hang silently until the user notices.
+- **Confirmed Stall (`STALLED_RECONNECT` / `CAPACITY`)**: If the log tail ends in `ERROR: Reconnecting...` and `idleSeconds >= 150` with no active test runner, **kill immediately and rotate** to another clean Plus account (or if `testsOk = True`, audit and finish only the remaining tail step).
+- **Near-Completion Recovery (`LIMIT_HIT` or `STALLED_RECONNECT` with `testsOk = True`)**: If Codex hit its 5h usage limit or stalled on `Reconnecting...` *after* all edits and full regression already passed (e.g., right before final cutover or summary), **never rerun the whole batch**—audit the exact remaining step (such as atomic deploy or cleanup) and complete only that tail step.
 
 ---
 

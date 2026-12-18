@@ -78,15 +78,18 @@ $tailTrimmed = ($tailLines | Where-Object { $_.Trim() -ne "" } | Select-Object -
 $endingInReconnect = ($tailTrimmed -match "ERROR:\s*Reconnecting\.\.\.")
 
 $verdict = "ACTIVE"
-$action = "WAIT"
-$reason = "Task appears active."
+$action = "WAIT_WITH_WATCHDOG"
+$watchdogSeconds = 180
+$reason = "Task appears active. Arm a one-shot watchdog timer (180s, cancelled on task completion) if the initial timeout already fired."
 
 if ($hasRevoked) {
     $verdict = "REVOKED"
     $action = "KILL_EXCLUDE_AND_ROTATE"
+    $watchdogSeconds = 0
     $reason = "Detected 401 / token_revoked; kill task, exclude this account, rotate, and check partial state before rerunning."
 } elseif ($hasUsageLimit) {
     $verdict = "LIMIT_HIT"
+    $watchdogSeconds = 0
     if ($testsOk) {
         $action = "AUDIT_AND_FINISH"
         $reason = "Usage limit hit AFTER regression passed ($ranTests OK). Audit completed steps and finish only remaining cutover/summary."
@@ -97,28 +100,44 @@ if ($hasRevoked) {
 } elseif ($hasTokensUsed -and -not $hasUsageLimit) {
     $verdict = "COMPLETED"
     $action = "VERIFY_OUTPUT"
+    $watchdogSeconds = 0
     $reason = "Codex finished turn and reported token usage."
 } elseif ($hasCapacity -and $endingInReconnect) {
     $verdict = "CAPACITY"
     $action = "KILL_AND_ROTATE"
+    $watchdogSeconds = 0
     $reason = "Upstream model capacity warning with active reconnect loop; rotate to another shard/account."
 } elseif ($endingInReconnect -and $idleSeconds -ge $StallSeconds) {
     $verdict = "STALLED_RECONNECT"
-    $action = "KILL_AND_ROTATE"
-    $reason = "Stuck on $lastReconnect for ${idleSeconds}s (>= ${StallSeconds}s). Kill task and rotate to a clean account."
+    $watchdogSeconds = 0
+    if ($testsOk) {
+        $action = "KILL_AUDIT_AND_FINISH"
+        $reason = "Stuck on $lastReconnect for ${idleSeconds}s (>= ${StallSeconds}s) AFTER regression passed ($ranTests OK). Kill task, audit completed steps, and finish only remaining cutover/summary."
+    } else {
+        $action = "KILL_AND_ROTATE"
+        $reason = "Stuck on $lastReconnect for ${idleSeconds}s (>= ${StallSeconds}s). Kill task and rotate to a clean account."
+    }
+} elseif ($endingInReconnect) {
+    $verdict = "RECONNECTING"
+    $action = "WAIT_WITH_WATCHDOG"
+    $watchdogSeconds = [Math]::Max(30, $StallSeconds - $idleSeconds + 15)
+    $reason = "Currently showing $lastReconnect (${idleSeconds}s < ${StallSeconds}s threshold). Arm a ${watchdogSeconds}s watchdog timer and re-inspect; kill & rotate if still stuck."
 } elseif ($activePython -gt 0 -and $tailText -match "test_|unittest|pytest|playwright") {
     $verdict = "RUNNING_TESTS"
-    $action = "WAIT"
-    $reason = "Test runner appears active ($activePython python process(es)); do not interrupt."
+    $action = "WAIT_WITH_WATCHDOG"
+    $watchdogSeconds = 180
+    $reason = "Test runner appears active ($activePython python process(es)); do not interrupt. Arm a 180s watchdog timer (cancelled on task completion) to catch post-test stalls."
 } elseif ($idleSeconds -ge ($StallSeconds * 2) -and $activeCodex -gt 0) {
     $verdict = "SUSPECT_STALL"
     $action = "INSPECT_PROCESSES"
+    $watchdogSeconds = 0
     $reason = "No log output for ${idleSeconds}s with codex process alive; check child processes before deciding to rotate."
 }
 
 $result = [PSCustomObject]@{
     verdict           = $verdict
     recommendedAction = $action
+    watchdogSeconds   = $watchdogSeconds
     reason            = $reason
     sessionId         = $sessionId
     idleSeconds       = $idleSeconds

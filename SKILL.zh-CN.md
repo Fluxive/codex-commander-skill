@@ -68,9 +68,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "./scripts/inspect-codex-log
 ```
 
 ### 「真卡死」vs「正常跑测试」判活铁律
-- **正常跑测试（`RUNNING_TESTS`）**：若日志尾停在 `unittest`/`pytest`/Playwright，且本机 `python`/`msedge` 测试子进程活跃或临时测试日志仍在增长，**绝不误杀**——哪怕主日志 3~5 分钟没输出，向用户播报一句真实进度继续等待即可。
-- **确认假死（`STALLED_RECONNECT` / `CAPACITY`）**：若日志尾停在 `ERROR: Reconnecting...` 且静默 `>= 150 秒`、无活跃测试子进程，**立刻杀进程并秒切号**。
-- **临门一脚撞限额（`LIMIT_HIT` 且 `testsOk = True`）**：若 Codex 已经改完代码、跑完 100% 全量回归（甚至远端已上传校验完），仅在最后 10 秒切流或打印总结时撞限额，**绝不从头重跑**——只读盘点现状后精准补完最后一步，直接省下整轮 10 分钟和 10 万 Token。
+- **正常跑测试（`RUNNING_TESTS` / `ACTIVE` → `WAIT_WITH_WATCHDOG`）**：若日志尾停在 `unittest`/`pytest`/Playwright，且本机 `python`/`msedge` 测试子进程活跃或临时测试日志仍在增长，**绝不误杀**——哪怕主日志 3~5 分钟没输出，向用户播报一句真实进度继续等待即可。
+- **超时后必挂复检看门狗（严禁裸等！）**：后台命令的 `NotificationTimeoutSeconds` **只会触发一次**。只要体检返回 `WAIT_WITH_WATCHDOG`（`ACTIVE`、`RUNNING_TESTS` 或刚出现重连的 `RECONNECTING`），**必须立刻挂一个一次性复检定时器**（时长取 `inspect-codex-log.ps1` 返回的 `watchdogSeconds`，通常 `180 秒`，并设置 `TimerCondition="<taskId>"` 以便任务提前结束时自动取消）。如果不挂看门狗，Codex 在测试跑完后才撞上 `ERROR: Reconnecting... 1/5` 时就会静默死等直到用户发现。
+- **确认假死（`STALLED_RECONNECT` / `CAPACITY`）**：若日志尾停在 `ERROR: Reconnecting...` 且静默 `>= 150 秒`、无活跃测试子进程，**立刻杀进程并秒切号**（若此时 `testsOk = True`，走下方临门一脚收尾，不必整轮重跑）。
+- **临门一脚收尾（`LIMIT_HIT` 或 `STALLED_RECONNECT` 且 `testsOk = True`）**：若 Codex 已经改完代码、跑完 100% 全量回归，仅在最后切流部署或打印总结时撞限额或断流，**绝不从头重跑**——只读盘点现状后精准补完最后一步，直接省下整轮 10 分钟和 10 万 Token。
 
 ---
 
